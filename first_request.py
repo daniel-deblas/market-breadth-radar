@@ -3,7 +3,8 @@ from datetime import datetime, timezone
 from getpass import getpass
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
-
+import csv
+from pathlib import Path
 
 def get_daily_bars(ticker, api_key):
     url = (
@@ -36,10 +37,24 @@ if len(spy) != 5 or spy.keys() != rsp.keys():
 
 print("Fecha       | Cierre SPY  | Cierre RSP")
 
+price_rows = []
+
 for timestamp in sorted(spy):
     date = datetime.fromtimestamp(timestamp / 1000, tz=timezone.utc).date()
     print(f"{date}  | {spy[timestamp]:.2f} USD | {rsp[timestamp]:.2f} USD")
 
+    price_rows.append([date, "SPY", spy[timestamp]])
+    price_rows.append([date, "RSP", rsp[timestamp]])
+
+csv_path = Path(__file__).resolve().parent / "data" / "processed" / "daily_prices.csv"
+csv_path.parent.mkdir(parents=True, exist_ok=True)
+
+with csv_path.open("w", newline="", encoding="utf-8") as csv_file:
+    writer = csv.writer(csv_file)
+    writer.writerow(["session_date", "ticker", "close_usd"])
+    writer.writerows(price_rows)
+
+print(f"Guardadas {len(price_rows)} filas en {csv_path}")
 first_session = min(spy)
 last_session = max(spy)
 
