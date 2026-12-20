@@ -4,9 +4,10 @@ import json
 from datetime import date, datetime, timezone
 from getpass import getpass
 from pathlib import Path
+from time import sleep
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
-import argparse
+
 
 def get_daily_bars(ticker, api_key, start, end):
     url = (
@@ -26,9 +27,14 @@ def get_daily_bars(ticker, api_key, start, end):
     return {bar["t"]: bar["c"] for bar in data.get("results", [])}
 
 
-parser = argparse.ArgumentParser(description="Descarga cierres diarios de SPY y RSP.")
+parser = argparse.ArgumentParser(description="Descarga cierres diarios de ETF.")
 parser.add_argument("--start", type=date.fromisoformat, default=date(2026, 10, 26))
 parser.add_argument("--end", type=date.fromisoformat, default=date(2026, 10, 30))
+parser.add_argument(
+    "--sectors",
+    action="store_true",
+    help="Incluye los 11 ETF sectoriales.",
+)
 args = parser.parse_args()
 
 if args.start > args.end:
@@ -38,21 +44,47 @@ api_key = getpass("Clave API de Massive: ").strip()
 if not api_key:
     raise SystemExit("No se ha pegado ninguna clave.")
 
-spy = get_daily_bars("SPY", api_key, args.start, args.end)
-rsp = get_daily_bars("RSP", api_key, args.start, args.end)
+tickers = ("SPY", "RSP", "QQQ", "IWM")
 
-if len(spy) < 2 or spy.keys() != rsp.keys():
-    raise SystemExit("Se necesitan al menos dos sesiones coincidentes en ambos ETF.")
+if args.sectors:
+    tickers += (
+        "XLB", "XLC", "XLE", "XLF", "XLI", "XLK",
+        "XLP", "XLRE", "XLU", "XLV", "XLY",
+    )
 
-sessions = sorted(spy)
+closes_by_ticker = {}
+
+for index, ticker in enumerate(tickers):
+    if index > 0 and index % 5 == 0:
+        print("Pausa de 61 segundos por el límite de Massive...", flush=True)
+        sleep(61)
+
+    print(f"Descargando {ticker}...", flush=True)
+    closes_by_ticker[ticker] = get_daily_bars(ticker, api_key, args.start, args.end)
+
+reference_sessions = closes_by_ticker["SPY"].keys()
+if len(reference_sessions) < 2:
+    raise SystemExit("Se necesitan al menos dos sesiones de SPY.")
+
+for ticker in tickers[1:]:
+    if closes_by_ticker[ticker].keys() != reference_sessions:
+        raise SystemExit(f"{ticker}: sus sesiones no coinciden con las de SPY.")
+
+sessions = sorted(reference_sessions)
 price_rows = []
 
-print("Fecha       | Cierre SPY  | Cierre RSP")
+print("Fecha       | " + " | ".join(f"{ticker + ' (USD)':>10}" for ticker in tickers))
+
 for timestamp in sessions:
     session_date = datetime.fromtimestamp(timestamp / 1000, tz=timezone.utc).date()
-    print(f"{session_date}  | {spy[timestamp]:.2f} USD | {rsp[timestamp]:.2f} USD")
-    price_rows.append([session_date, "SPY", spy[timestamp]])
-    price_rows.append([session_date, "RSP", rsp[timestamp]])
+    displayed_prices = []
+
+    for ticker, prices in closes_by_ticker.items():
+        close = prices[timestamp]
+        price_rows.append([session_date, ticker, close])
+        displayed_prices.append(f"{close:10.2f}")
+
+    print(f"{session_date}  | " + " | ".join(displayed_prices))
 
 csv_path = Path(__file__).resolve().parent / "data" / "processed" / "daily_prices.csv"
 csv_path.parent.mkdir(parents=True, exist_ok=True)
@@ -66,9 +98,12 @@ print(f"Guardadas {len(price_rows)} filas en {csv_path}")
 
 first_session = sessions[0]
 last_session = sessions[-1]
-spy_return_pct = (spy[last_session] / spy[first_session] - 1) * 100
-rsp_return_pct = (rsp[last_session] / rsp[first_session] - 1) * 100
+returns_pct = {}
 
-print(f"Variación de SPY: {spy_return_pct:+.2f} %")
-print(f"Variación de RSP: {rsp_return_pct:+.2f} %")
-print(f"Diferencia RSP − SPY: {rsp_return_pct - spy_return_pct:+.2f} pp")
+for ticker, prices in closes_by_ticker.items():
+    change_pct = (prices[last_session] / prices[first_session] - 1) * 100
+    returns_pct[ticker] = change_pct
+    print(f"Variación de {ticker}: {change_pct:+.2f} %")
+
+gap_pp = returns_pct["RSP"] - returns_pct["SPY"]
+print(f"Diferencia RSP - SPY: {gap_pp:+.2f} pp")
