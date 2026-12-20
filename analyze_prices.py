@@ -1,3 +1,4 @@
+import argparse
 from pathlib import Path
 
 import duckdb
@@ -30,15 +31,35 @@ query = """
         FROM daily_returns
         GROUP BY session_date
     )
-    SELECT session_date, spy_return, rsp_return, rsp_return - spy_return AS gap_pp
+    SELECT
+        session_date,
+        spy_return,
+        rsp_return,
+        rsp_return - spy_return AS gap_pp
     FROM comparison
-    ORDER BY session_date
 """
 
-with duckdb.connect() as connection:
-    rows = connection.execute(query, [str(csv_path)]).fetchall()
+parser = argparse.ArgumentParser(description="Compara las rentabilidades de SPY y RSP.")
+parser.add_argument("--top", type=int, help="Número de sesiones con mayor divergencia.")
+args = parser.parse_args()
 
-print("Fecha       | SPY       | RSP       | Diferencia RSP − SPY")
+parameters = [str(csv_path)]
+
+if args.top is None:
+    query += "ORDER BY session_date"
+else:
+    if args.top < 1:
+        parser.error("--top debe ser mayor que cero.")
+    query += "ORDER BY ABS(gap_pp) DESC, session_date DESC LIMIT ?"
+    parameters.append(args.top)
+
+with duckdb.connect() as connection:
+    rows = connection.execute(query, parameters).fetchall()
+
+print("Fecha       | SPY       | RSP       | Diferencia RSP - SPY")
 
 for session_date, spy_return, rsp_return, gap_pp in rows:
-    print(f"{session_date}  | {spy_return:+.2f} %   | {rsp_return:+.2f} %   | {gap_pp:+.2f} pp")
+    print(
+        f"{session_date}  | {spy_return:+.2f} %   "
+        f"| {rsp_return:+.2f} %   | {gap_pp:+.2f} pp"
+    )
